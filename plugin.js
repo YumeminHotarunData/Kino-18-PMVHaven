@@ -1,11 +1,11 @@
 /// <reference path="./kino.d.ts" />
 
 /**
- * PMVHaven for Kino v1.0.2
+ * PMVHaven for Kino v1.0.3
  * PMV / HMV community — https://pmvhaven.com/
  * API JSON directa (MP4 en S3). Solo +18.
  *
- * v1.0.2: export screenEvent; resolve HLS multi-calidad + selector.
+ * v1.0.3: export resolve devuelve stream directo (no {streams}); MP4 primario en auto.
  */
 
 const HOST = "https://pmvhaven.com";
@@ -139,24 +139,27 @@ function readStreamCache(key) {
     const raw = kino.storage.get(key);
     if (!raw) return null;
     const o = typeof raw === "string" ? JSON.parse(raw) : raw;
-    if (!o || !o.streams || !o.exp) return null;
+    if (!o || !o.exp) return null;
     if (Date.now() > o.exp) {
       try {
         kino.storage.remove(key);
       } catch (_) {}
       return null;
     }
-    return o.streams;
+    if (o.stream && o.stream.url) return o.stream;
+    if (o.streams && o.streams[0] && o.streams[0].url) return o.streams[0];
+    if (o.url) return o;
+    return null;
   } catch (_) {
     return null;
   }
 }
 
-function writeStreamCache(key, streams, ttlSec) {
+function writeStreamCache(key, stream, ttlSec) {
   try {
     if (!kino.storage || !kino.storage.set) return;
     const o = {
-      streams: streams,
+      stream: stream,
       exp: Date.now() + (ttlSec || streamCacheTtlSec()) * 1000,
     };
     kino.storage.set(key, JSON.stringify(o));
@@ -180,7 +183,20 @@ function pickPreferred(streams, pref) {
   if (!streams || !streams.length) return streams;
   const sorted = sortStreamsByQuality(streams);
   pref = String(pref || "auto").toLowerCase();
-  if (pref === "auto" || pref === "hls") {
+  if (pref === "auto") {
+    // MP4 primero (más compatible); HLS como alternativas
+    const mp4 = sorted.filter(function (s) {
+      return /mp4/i.test(String(s.mime || "")) || /\.mp4(\?|$)/i.test(s.url);
+    });
+    if (mp4.length)
+      return mp4.concat(
+        sorted.filter(function (s) {
+          return mp4.indexOf(s) < 0;
+        })
+      );
+    return sorted;
+  }
+  if (pref === "hls") {
     const hls = sorted.filter(function (s) {
       return (
         /mpegurl|m3u8/i.test(String(s.mime || "")) ||
@@ -464,9 +480,9 @@ export async function resolve(ref) {
 
   if (streamCacheEnabled()) {
     const cached = readStreamCache(cacheKey);
-    if (cached && cached.length) {
-      return { streams: cached };
-    }
+    // caché = un stream (objeto), no un array envuelto
+    if (cached && cached.url) return cached;
+    if (Array.isArray(cached) && cached[0] && cached[0].url) return cached[0];
   }
 
   const data = await apiGet("/videos/" + encodeURIComponent(id), {
@@ -480,42 +496,45 @@ export async function resolve(ref) {
     });
   }
 
-  let streams = buildStreamsFromVideo(v);
-  if (!streams.length) {
+  let candidates = buildStreamsFromVideo(v);
+  if (!candidates.length) {
     throw kino.error("unavailable", "sin streams para " + id, {
       userMessage: "Este vídeo no tiene URL de reproducción disponible.",
     });
   }
 
-  streams = pickPreferred(streams, pref);
+  candidates = pickPreferred(candidates, pref);
 
-  // Primario + alternativas (Kino usa streams[0] y lista el resto)
-  const primary = streams[0];
-  const rest = streams.slice(1);
-  const result = [
-    {
-      url: primary.url,
-      mime: primary.mime,
-      label: primary.label,
-      headers: primary.headers,
-      height: primary.height,
-      alternatives: rest.map(function (s) {
-        return {
-          url: s.url,
-          mime: s.mime,
-          label: s.label,
-          headers: s.headers,
-          height: s.height,
-        };
-      }),
-    },
-  ];
+  const primary = candidates[0];
+  const rest = candidates.slice(1);
 
-  if (streamCacheEnabled()) {
-    writeStreamCache(cacheKey, result, streamCacheTtlSec());
+  // Kino espera el stream directo (NO { streams: [...] })
+  const stream = {
+    url: primary.url,
+    mime: primary.mime || "video/mp4",
+    label: primary.label || "PMVHaven",
+    headers: primary.headers || streamHeaders(),
+  };
+  if (primary.height) stream.height = primary.height;
+
+  if (rest.length) {
+    stream.alternatives = rest.slice(0, 8).map(function (s) {
+      const alt = {
+        url: s.url,
+        mime: s.mime || "video/mp4",
+        label: s.label || "alt",
+        headers: s.headers || streamHeaders(),
+      };
+      if (s.height) alt.height = s.height;
+      return alt;
+    });
   }
 
-  return { streams: result };
+  if (streamCacheEnabled()) {
+    writeStreamCache(cacheKey, stream, streamCacheTtlSec());
+  }
+
+  return stream;
 }
 
 // ---------------- screen UI ----------------
