@@ -1,7 +1,7 @@
 {
   "id": "pmvhaven",
   "name": "PMVHaven",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "apiVersion": 20,
   "entry": "plugin.js",
   "description": "PMV / HMV community (pmvhaven.com, +18). Pantalla con pestañas, rieles y etiquetas (UI móvil/TV).",
