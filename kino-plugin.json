@@ -1,0 +1,65 @@
+{
+  "id": "pmvhaven",
+  "name": "PMVHaven",
+  "version": "1.0.0",
+  "apiVersion": 20,
+  "entry": "plugin.js",
+  "description": "PMV / HMV community (pmvhaven.com, +18). Pantalla con pestañas, rieles y etiquetas (UI móvil/TV).",
+  "author": "Hotaru Yume",
+  "creator": "hotaruyume",
+  "homepage": "https://pmvhaven.com",
+  "icon": "icon.png",
+  "browser": false,
+  "hosts": [
+    "pmvhaven.com",
+    "www.pmvhaven.com",
+    "*.pmvhaven.com",
+    "pmvhavencloud.s3.eu-west-par.io.cloud.ovh.net",
+    "*.cloud.ovh.net"
+  ],
+  "streamHosts": "any",
+  "fetchHosts": "any",
+  "capabilities": [
+    "search",
+    "home",
+    "browse",
+    "resolve",
+    "screen"
+  ],
+  "categories": [
+    "adult"
+  ],
+  "color": "#f97316",
+  "settings": [
+    {
+      "key": "streamCache",
+      "label": "Caché de streams",
+      "type": "toggle",
+      "default": true
+    },
+    {
+      "key": "streamCacheTtl",
+      "label": "TTL caché (minutos)",
+      "type": "select",
+      "default": "30",
+      "options": [
+        { "value": "15", "label": "15 min" },
+        { "value": "30", "label": "30 min" },
+        { "value": "60", "label": "60 min" },
+        { "value": "120", "label": "2 h" }
+      ]
+    }
+  ],
+  "screen": {
+    "label": "Catálogo",
+    "labelEn": "Catalog",
+    "icon": "movie",
+    "menuOpens": "screen",
+    "opensFrom": ["menu", "settings"],
+    "settingsButton": {
+      "label": "Abrir catálogo",
+      "labelEn": "Open catalog"
+    },
+    "adult": true
+  }
+}
