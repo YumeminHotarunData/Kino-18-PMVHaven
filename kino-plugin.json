@@ -1,10 +1,10 @@
 {
   "id": "pmvhaven",
   "name": "PMVHaven",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "apiVersion": 20,
   "entry": "plugin.js",
-  "description": "PMV / HMV community (pmvhaven.com, +18). Pantalla con pestañas, rieles y etiquetas (UI móvil/TV).",
+  "description": "PMV / HMV community (pmvhaven.com, +18). HLS multi-calidad, selector de calidad, screen con pestañas.",
   "author": "Hotaru Yume",
   "creator": "hotaruyume",
   "homepage": "https://pmvhaven.com",
@@ -15,6 +15,8 @@
     "www.pmvhaven.com",
     "*.pmvhaven.com",
     "pmvhavencloud.s3.eu-west-par.io.cloud.ovh.net",
+    "*.s3.eu-west-par.io.cloud.ovh.net",
+    "*.io.cloud.ovh.net",
     "*.cloud.ovh.net"
   ],
   "streamHosts": "any",
@@ -31,6 +33,20 @@
   ],
   "color": "#f97316",
   "settings": [
+    {
+      "key": "preferQuality",
+      "label": "Calidad preferida",
+      "type": "select",
+      "default": "auto",
+      "options": [
+        { "value": "auto", "label": "Automática (HLS)" },
+        { "value": "1080", "label": "1080p" },
+        { "value": "720", "label": "720p" },
+        { "value": "480", "label": "480p" },
+        { "value": "360", "label": "360p" },
+        { "value": "mp4", "label": "MP4 original" }
+      ]
+    },
     {
       "key": "streamCache",
       "label": "Caché de streams",

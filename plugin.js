@@ -1,11 +1,11 @@
 /// <reference path="./kino.d.ts" />
 
 /**
- * PMVHaven for Kino v1.0.1
+ * PMVHaven for Kino v1.0.2
  * PMV / HMV community — https://pmvhaven.com/
  * API JSON directa (MP4 en S3). Solo +18.
  *
- * v1.0.1: export screenEvent (requerido por Kino con capability screen).
+ * v1.0.2: export screenEvent; resolve HLS multi-calidad + selector.
  */
 
 const HOST = "https://pmvhaven.com";
@@ -120,45 +120,169 @@ function streamCacheKey(id) {
   return "pmv:stream:" + id;
 }
 
+function preferQuality() {
+  return String(cfg("preferQuality", "auto") || "auto").toLowerCase();
+}
+
+function streamHeaders() {
+  // Cabeceras mínimas: Origin en S3 a veces provoca invalid_output / CORS
+  return {
+    "User-Agent": UA,
+    Referer: HOST + "/",
+    Accept: "*/*",
+  };
+}
+
 function readStreamCache(key) {
   try {
     if (!kino.storage || !kino.storage.get) return null;
     const raw = kino.storage.get(key);
     if (!raw) return null;
     const o = typeof raw === "string" ? JSON.parse(raw) : raw;
-    if (!o || !o.url || !o.exp) return null;
+    if (!o || !o.streams || !o.exp) return null;
     if (Date.now() > o.exp) {
       try {
         kino.storage.remove(key);
       } catch (_) {}
       return null;
     }
-    return o;
+    return o.streams;
   } catch (_) {
     return null;
   }
 }
 
-function writeStreamCache(key, stream, ttlSec) {
+function writeStreamCache(key, streams, ttlSec) {
   try {
     if (!kino.storage || !kino.storage.set) return;
     const o = {
-      url: stream.url,
-      mime: stream.mime || "video/mp4",
-      headers: stream.headers || undefined,
+      streams: streams,
       exp: Date.now() + (ttlSec || streamCacheTtlSec()) * 1000,
     };
     kino.storage.set(key, JSON.stringify(o));
   } catch (_) {}
 }
 
-function streamFromCache(hit) {
-  if (!hit || !hit.url) return null;
-  return {
-    url: hit.url,
-    mime: hit.mime || "video/mp4",
-    headers: hit.headers || { Referer: HOST + "/", "User-Agent": UA },
-  };
+function heightFromLabel(label) {
+  const m = String(label || "").match(/(\d{3,4})\s*p/i);
+  return m ? parseInt(m[1], 10) : 0;
+}
+
+function sortStreamsByQuality(list) {
+  return list.slice().sort(function (a, b) {
+    const ha = a.height || heightFromLabel(a.label) || 0;
+    const hb = b.height || heightFromLabel(b.label) || 0;
+    return hb - ha;
+  });
+}
+
+function pickPreferred(streams, pref) {
+  if (!streams || !streams.length) return streams;
+  const sorted = sortStreamsByQuality(streams);
+  pref = String(pref || "auto").toLowerCase();
+  if (pref === "auto" || pref === "hls") {
+    const hls = sorted.filter(function (s) {
+      return (
+        /mpegurl|m3u8/i.test(String(s.mime || "")) ||
+        /\.m3u8(\?|$)/i.test(s.url)
+      );
+    });
+    if (hls.length)
+      return hls.concat(
+        sorted.filter(function (s) {
+          return hls.indexOf(s) < 0;
+        })
+      );
+    return sorted;
+  }
+  if (pref === "mp4") {
+    const mp4 = sorted.filter(function (s) {
+      return /mp4/i.test(String(s.mime || "")) || /\.mp4(\?|$)/i.test(s.url);
+    });
+    if (mp4.length)
+      return mp4.concat(
+        sorted.filter(function (s) {
+          return mp4.indexOf(s) < 0;
+        })
+      );
+    return sorted;
+  }
+  const want = parseInt(pref, 10) || 0;
+  if (want > 0) {
+    const exact = sorted.filter(function (s) {
+      const h = s.height || heightFromLabel(s.label);
+      return h === want;
+    });
+    if (exact.length)
+      return exact.concat(
+        sorted.filter(function (s) {
+          return exact.indexOf(s) < 0;
+        })
+      );
+    return sorted.slice().sort(function (a, b) {
+      const ha = a.height || heightFromLabel(a.label) || 0;
+      const hb = b.height || heightFromLabel(b.label) || 0;
+      return Math.abs(ha - want) - Math.abs(hb - want);
+    });
+  }
+  return sorted;
+}
+
+function buildStreamsFromVideo(v) {
+  const out = [];
+  const seen = {};
+  const h = streamHeaders();
+
+  function add(url, label, mime, height) {
+    url = String(url || "").trim();
+    if (!url || !/^https?:\/\//i.test(url)) return;
+    if (seen[url]) return;
+    seen[url] = true;
+    const isHls =
+      /\.m3u8(\?|$)/i.test(url) || /mpegurl/i.test(String(mime || ""));
+    out.push({
+      url: url,
+      label: label || (isHls ? "HLS" : "MP4"),
+      mime: mime || (isHls ? "application/x-mpegURL" : "video/mp4"),
+      headers: h,
+      height: height || heightFromLabel(label) || undefined,
+    });
+  }
+
+  // Variantes HLS absolutas (evita master con rutas relativas → invalid_output)
+  const variants = Array.isArray(v.hlsVariants) ? v.hlsVariants : [];
+  for (let i = 0; i < variants.length; i++) {
+    const hv = variants[i] || {};
+    const res = String(hv.resolution || "").trim() || "";
+    const hgt = hv.height || heightFromLabel(res) || 0;
+    const pl = hv.playlistUrl || "";
+    if (pl)
+      add(
+        pl,
+        res || (hgt ? hgt + "p" : "HLS"),
+        "application/x-mpegURL",
+        hgt
+      );
+  }
+
+  if (!variants.length && v.hlsMasterPlaylistUrl && v.hlsStatus === "completed") {
+    add(v.hlsMasterPlaylistUrl, "HLS auto", "application/x-mpegURL", 0);
+  }
+
+  if (v.videoUrl) {
+    const hh = v.height || 0;
+    const lab =
+      hh >= 1080
+        ? "Original MP4 · 1080p"
+        : hh >= 720
+          ? "Original MP4 · 720p"
+          : hh
+            ? "Original MP4 · " + hh + "p"
+            : "Original MP4";
+    add(v.videoUrl, lab, v.contentType || "video/mp4", hh || undefined);
+  }
+
+  return out;
 }
 
 // ---------------- mapeo items ----------------
@@ -335,11 +459,13 @@ export async function resolve(ref) {
     throw kino.error("not_found", "ref inválido");
   }
 
+  const pref = preferQuality();
+  const cacheKey = streamCacheKey(id + ":" + pref);
+
   if (streamCacheEnabled()) {
-    const hit = readStreamCache(streamCacheKey(id));
-    if (hit) {
-      const s = streamFromCache(hit);
-      if (s) return { streams: [s] };
+    const cached = readStreamCache(cacheKey);
+    if (cached && cached.length) {
+      return { streams: cached };
     }
   }
 
@@ -347,28 +473,49 @@ export async function resolve(ref) {
     timeoutMs: 14000,
   });
   const v = data && (data.data || data);
-  if (!v || !v.videoUrl) {
-    throw kino.error("unavailable", "sin videoUrl para " + id, {
+  if (!v) {
+    throw kino.error("unavailable", "sin datos para " + id, {
       userMessage:
         "No se pudo obtener el vídeo. Puede requerir cuenta o haber sido eliminado.",
     });
   }
 
-  const stream = {
-    url: String(v.videoUrl),
-    mime: v.contentType || "video/mp4",
-    headers: {
-      Referer: HOST + "/",
-      "User-Agent": UA,
-      Origin: HOST,
-    },
-  };
-
-  if (streamCacheEnabled()) {
-    writeStreamCache(streamCacheKey(id), stream, streamCacheTtlSec());
+  let streams = buildStreamsFromVideo(v);
+  if (!streams.length) {
+    throw kino.error("unavailable", "sin streams para " + id, {
+      userMessage: "Este vídeo no tiene URL de reproducción disponible.",
+    });
   }
 
-  return { streams: [stream] };
+  streams = pickPreferred(streams, pref);
+
+  // Primario + alternativas (Kino usa streams[0] y lista el resto)
+  const primary = streams[0];
+  const rest = streams.slice(1);
+  const result = [
+    {
+      url: primary.url,
+      mime: primary.mime,
+      label: primary.label,
+      headers: primary.headers,
+      height: primary.height,
+      alternatives: rest.map(function (s) {
+        return {
+          url: s.url,
+          mime: s.mime,
+          label: s.label,
+          headers: s.headers,
+          height: s.height,
+        };
+      }),
+    },
+  ];
+
+  if (streamCacheEnabled()) {
+    writeStreamCache(cacheKey, result, streamCacheTtlSec());
+  }
+
+  return { streams: result };
 }
 
 // ---------------- screen UI ----------------
